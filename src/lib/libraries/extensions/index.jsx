@@ -121,7 +121,7 @@ export default [
     microbitExtension,
     microbitPeripheralExtension,
     robotExtendExtension,
-    // k210Extension,
+    k210Extension,
     robotPinExtension,
     arduinoUnoExtension,
     py32Extension,
