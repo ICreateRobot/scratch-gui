@@ -90,6 +90,7 @@ import gestureImage from '../gesture/gestureExtension.png'
 import poseImage from '../pose/pose.png'
 
 import iotIconURL from '../IoT_school/iot.jpg';
+import zerothIconURL from '../zeroth/zeroth.png';
 
 const robotTeachableExtension = {
     name: (
@@ -841,14 +842,15 @@ const zerothExtension = {
         />
     ),
     extensionId: 'zeroth',
-    iconURL: robotPinImage, 
+    iconURL: zerothIconURL, 
     // insetIconURL: robotactuatorInsetImage,
     description: (
-        <FormattedMessage
-            defaultMessage="This extension can control the digital pins, analog pins, and IIC pins of zeroth devices."
-            description="Description for the 'zeroth' extension"
-            id="gui.extension.zeroth.description"
-        />
+        // <FormattedMessage
+        //     defaultMessage="This extension can control the digital pins, analog pins, and IIC pins of zeroth devices."
+        //     description="Description for the 'zeroth' extension"
+        //     id="gui.extension.zeroth.description"
+        // />
+        ''
     ),
     tags: ['main'],
     featured: true
