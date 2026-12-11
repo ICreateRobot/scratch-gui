@@ -13,6 +13,7 @@ const postcssImport = require('postcss-import');
 
 const STATIC_PATH = process.env.STATIC_PATH || '/static';
 const {APP_NAME} = require('./src/lib/brand');
+const {serviceOrigin: iotServiceOrigin} = require('./iot-service.config');
 const express = require('express');
 const BundleAnalyzerPlugin = require('webpack-bundle-analyzer').BundleAnalyzerPlugin;
 const root = process.env.ROOT || '';
@@ -46,6 +47,14 @@ const base = {
         disableHostCheck: true,
         compress: true,
         port: process.env.PORT || 8601,
+        // 本地 GUI 使用 HTTPS。由开发服务转发发布请求，使局域网 HTTP IoT 服务也能用于联调。
+        // 仅转发这个 POST 路由，手机访问时使用配置文件里的服务源地址。
+        proxy: [{
+            context: (pathname, req) => pathname === '/__icreatecode_iot/project' && req.method === 'POST',
+            target: iotServiceOrigin,
+            changeOrigin: true,
+            pathRewrite: {'^/__icreatecode_iot/project$': '/iot/project'}
+        }],
         // allows ROUTING_STYLE=wildcard to work properly
         historyApiFallback: {
             rewrites: [
@@ -105,6 +114,26 @@ const base = {
             }
         },
         {
+            test: /\.js$/,
+            include: /[\\/]node_modules[\\/]htmlparser2[\\/]dist[\\/]esm[\\/]/,
+            loader: 'babel-loader',
+            options: {
+                // htmlparser2 10 的 ESM 入口使用了 `export * as ... from ...`，Webpack 4 无法直接解析。
+                // 构建时先转译这个依赖的语法，保留 ES 模块的导入导出，交给 Webpack 打包。
+                // 独立的 Babel 配置只作用于这个依赖，避免给它套用 GUI 源码的翻译提取插件。
+                babelrc: false,
+                configFile: false,
+                presets: [['@babel/preset-env', {targets: {ie: '11'}, modules: false}]]
+            }
+        },
+        {
+            test: /\.mjs$/,
+            include: /[\\/]node_modules[\\/]react-draggable[\\/]/,
+            // UI Editor 的拖拽库从 .mjs 导入 React 16 的 CommonJS 命名导出。
+            // 仅对拖拽库启用 Webpack 4 的模块兼容解析，保留其他依赖的解析方式。
+            type: 'javascript/auto'
+        },
+        {
             test: /\.css$/,
             use: [{
                 loader: 'style-loader'
@@ -132,6 +161,9 @@ const base = {
         }]
     },
     plugins: [
+        new webpack.DefinePlugin({
+            'process.env.ICREATE_IOT_DEV_PROXY': JSON.stringify(process.env.WEBPACK_DEV_SERVER === 'true')
+        }),
         new CopyWebpackPlugin({
             patterns: [
                 {

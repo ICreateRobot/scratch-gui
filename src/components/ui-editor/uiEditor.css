@@ -1,0 +1,16 @@
+.kk{
+    /* 把迁入组件使用的配色变量映射到 GUI 主题，作用域限制在 UI Editor 内。 */
+    --editor-bg: var(--ui-primary);
+    --ic-main-light: var(--ui-black-transparent);
+    --ic-main-light-pluse: var(--ui-secondary);
+    --ic-main-light-very: var(--ui-tertiary);
+    display: flex;
+    flex:1;
+    height:100%;
+    min-height: 0;
+    /* 为组件栏、画布和属性栏保留原有宽度，窄窗口由外层标签面板滚动。 */
+    min-width: 682px;
+    border: 1px solid var(--ui-black-transparent);
+    border-top-right-radius: 10px;
+    border-bottom-right-radius: 10px;
+}

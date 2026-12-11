@@ -11,6 +11,7 @@ import VM from 'scratch-vm';
 import log from '../lib/log.js';
 import Prompt from './prompt.jsx';
 import BlocksComponent from '../components/blocks/blocks.jsx';
+import useUiEditorStore from '../components/ui-editor/stores/useStore.js';
 import ExtensionLibrary from './extension-library.jsx';
 import extensionData from '../lib/libraries/extensions/index.jsx';
 import CustomProcedures from './custom-procedures.jsx';
@@ -45,7 +46,6 @@ import LoadScratchBlocksHOC from '../lib/tw-load-scratch-blocks-hoc.jsx';
 import {findTopBlock} from '../lib/backpack/code-payload.js';
 import {gentlyRequestPersistentStorage} from '../lib/tw-persistent-storage.js';
 
-import codeModule from '../../../../utils/global.js';
 import { setIsCode,getIsCode } from '../../../../utils/whatModule.js';
 
 import { setBlock } from '../../../../utils/isAddMaster.js';
@@ -97,6 +97,9 @@ const DroppableBlocks = DropAreaHOC([
     DragConstants.BACKPACK_CODE
 ])(BlocksComponent);
 
+// 主题和语言切换会重建 Blocks，但同一个 VM 会继续使用。
+// 用 VM 记录 AI Board 代码是否已初始化，因为用户也可能有意把代码清空。
+const initializedUiEditorVMs = new WeakSet();
 
 let currentModule=false
 
@@ -113,6 +116,7 @@ class Blocks extends React.Component {
         this.ScratchBlocks = VMScratchBlocks(props.vm, false);
 
         this._mountedOnce=false
+        this.refreshingWorkspaceDisplay = false;
         // console.log(props.vm)
         window.ScratchBlocks = this.ScratchBlocks;
         AddonHooks.blockly = this.ScratchBlocks;
@@ -287,6 +291,12 @@ class Blocks extends React.Component {
             this.handleExtensionAdded(category);
         }
 
+        // UI Editor 选中时脚本区不可见，setLocale() 会推迟到脚本区重新显示。
+        // 仍需先从 VM 恢复积木，确保此时编辑画布也能用完整的积木程序生成代码。
+        if (this.props.uiEditorAvailable && !this.props.isVisible) {
+            this.refreshWorkspaceDisplay();
+        }
+
         gentlyRequestPersistentStorage();
 
 
@@ -299,11 +309,22 @@ class Blocks extends React.Component {
         })
         window.onWorkspaceUpdate = this.onWorkspaceUpdate.bind(this);
 
+        // 切到 UI Editor 时积木工作区仍然挂载。监听画布数据即可实时生成代码，
+        // 并让选中组件、打开面板等仅影响操作界面的变化跳过生成。
+        this.unsubscribeUiEditor = useUiEditorStore.subscribe((state, previous) => {
+            if (this.props.uiEditorAvailable && (
+                state.components !== previous.components ||
+                state.screenBackgroundColor !== previous.screenBackgroundColor
+            )) {
+                this.logic.generateWorkspaceCode();
+            }
+        });
     }
     shouldComponentUpdate (nextProps, nextState) {
         return (
             this.state.prompt !== nextState.prompt ||
             this.props.isVisible !== nextProps.isVisible ||
+            this.props.uiEditorAvailable !== nextProps.uiEditorAvailable ||
             this._renderedToolboxXML !== nextProps.toolboxXML ||
             this.props.extensionLibraryVisible !== nextProps.extensionLibraryVisible ||
             this.props.customProceduresVisible !== nextProps.customProceduresVisible ||
@@ -314,6 +335,20 @@ class Blocks extends React.Component {
         );
     }
     componentDidUpdate (prevProps) {
+        // AI Board 的选中状态可能独立于模式广播变化。按当前标签的可用条件
+        // 重算分类，让离开设备时也能马上收起两个编辑器的积木。
+        if (this.props.uiEditorAvailable !== prevProps.uiEditorAvailable) {
+            const toolboxXML = this.getToolboxXML();
+            if (toolboxXML) this.props.updateToolboxState(toolboxXML);
+            // 进入下载模式或切到 AI Board 是一次新的生成请求。
+            if (this.props.uiEditorAvailable) {
+                initializedUiEditorVMs.add(this.props.vm);
+                this.logic.generateWorkspaceCode();
+            } else {
+                initializedUiEditorVMs.delete(this.props.vm);
+            }
+        }
+
         // If any modals are open, call hideChaff to close z-indexed field editors
         if (this.props.anyModalVisible && !prevProps.anyModalVisible) {
             this.ScratchBlocks.hideChaff();
@@ -345,7 +380,7 @@ class Blocks extends React.Component {
                 // vm.getLocale() will be out of sync if locale was changed while not visible
                 this.setLocale();
             } else {
-                this.props.vm.refreshWorkspace();
+                this.refreshWorkspaceDisplay();
                 this.requestToolboxUpdate();
             }
 
@@ -357,6 +392,7 @@ class Blocks extends React.Component {
     componentWillUnmount () {
 
         console.log('Blocks unmounted');
+        if (this.unsubscribeUiEditor) this.unsubscribeUiEditor();
         if (this.channelMode) {
             this.channelMode.close();
         }
@@ -382,13 +418,23 @@ class Blocks extends React.Component {
             this.updateToolbox();
         }, 0);
     }
+    refreshWorkspaceDisplay () {
+        // VM 在 refreshWorkspace() 内同步发出 workspaceUpdate。
+        // 只在这次调用期间标记界面刷新，避免跳过项目载入等真正的程序变更。
+        this.refreshingWorkspaceDisplay = true;
+        try {
+            this.props.vm.refreshWorkspace();
+        } finally {
+            this.refreshingWorkspaceDisplay = false;
+        }
+    }
     setLocale () {
         this.ScratchBlocks.ScratchMsgs.setLocale(this.props.locale);
         this.props.vm.setLocale(this.props.locale, this.props.messages)
             .then(() => {
                 if (this.unmounted) return;
                 this.workspace.getFlyout().setRecyclingEnabled(false);
-                this.props.vm.refreshWorkspace();
+                this.refreshWorkspaceDisplay();
                 this.requestToolboxUpdate();
                 this.withToolboxUpdates(() => {
                     this.workspace.getFlyout().setRecyclingEnabled(true);
@@ -411,10 +457,13 @@ class Blocks extends React.Component {
 
         const currentCategoryPos = this.workspace.toolbox_.getCategoryPositionById(categoryId);
         const currentCategoryLen = this.workspace.toolbox_.getCategoryLengthById(categoryId);
-        if (offset < currentCategoryLen) {
-            this.workspace.toolbox_.setFlyoutScrollPos(currentCategoryPos + offset);
-        } else {
-            this.workspace.toolbox_.setFlyoutScrollPos(currentCategoryPos);
+        // 设备或模式切换后，之前选中的分类可能已隐藏。此时沿用工具箱自动选中的分类及滚动位置。
+        if (typeof currentCategoryPos === 'number') {
+            if (offset < currentCategoryLen) {
+                this.workspace.toolbox_.setFlyoutScrollPos(currentCategoryPos + offset);
+            } else {
+                this.workspace.toolbox_.setFlyoutScrollPos(currentCategoryPos);
+            }
         }
 
         const queue = this.toolboxUpdateQueue;
@@ -570,7 +619,8 @@ class Blocks extends React.Component {
                 targetCostumes[targetCostumes.length - 1].name,
                 stageCostumes[stageCostumes.length - 1].name,
                 targetSounds.length > 0 ? targetSounds[targetSounds.length - 1].name : '',
-                this.props.theme.getBlockColors()
+                this.props.theme.getBlockColors(),
+                this.props.uiEditorAvailable
             );
         } catch {
             return null;
@@ -586,6 +636,9 @@ class Blocks extends React.Component {
     }
     onWorkspaceUpdate (data) {
         this.dataXML=data
+        const {uiEditorAvailable, vm} = this.props;
+        const suspendReloadEvents = uiEditorAvailable && this.refreshingWorkspaceDisplay;
+        const preserveUiEditorCode = suspendReloadEvents && initializedUiEditorVMs.has(vm);
         // When we change sprites, update the toolbox to have the new sprite's blocks
         const toolboxXML = this.getToolboxXML();
         if (toolboxXML) {
@@ -597,9 +650,12 @@ class Blocks extends React.Component {
             this.onWorkspaceMetricsChange();
         }
 
-        // Remove and reattach the workspace listener (but allow flyout events)
-        this.workspace.removeChangeListener(this.props.vm.blockListener);
+        // 从 VM 恢复界面时，Blockly 会把删除和创建积木的事件延迟派发。
+        // 在 XML 加载期间暂停这些事件入队，防止恢复后覆盖代码或把同一份积木写回 VM。
+        // 直接导入 XML 等实际改动仍沿用原有事件流程。
         const dom = this.ScratchBlocks.Xml.textToDom(data.xml);
+        this.workspace.removeChangeListener(this.props.vm.blockListener);
+        if (suspendReloadEvents) this.ScratchBlocks.Events.disable();
         try {
             this.ScratchBlocks.Xml.clearWorkspaceAndLoadFromXml(dom, this.workspace);
         } catch (error) {
@@ -616,8 +672,10 @@ class Blocks extends React.Component {
                 error.message = `Workspace Update Error: ${error.message}`;
             }
             log.error(error);
+        } finally {
+            if (suspendReloadEvents) this.ScratchBlocks.Events.enable();
+            this.workspace.addChangeListener(this.props.vm.blockListener);
         }
-        this.workspace.addChangeListener(this.props.vm.blockListener);
 
         if (this.props.vm.editingTarget && this.props.workspaceMetrics.targets[this.props.vm.editingTarget.id]) {
             const {scrollX, scrollY, scale} = this.props.workspaceMetrics.targets[this.props.vm.editingTarget.id];
@@ -631,7 +689,11 @@ class Blocks extends React.Component {
         // fresh workspace and we don't want any changes made to another sprites
         // workspace to be 'undone' here.
         this.workspace.clearUndo();
-        this.workspaceToCode({ type: 'change' })
+        // 初次载入仍会生成默认背景和现有积木。之后的界面刷新保留右侧 Python 原文。
+        if (!preserveUiEditorCode) {
+            if (uiEditorAvailable) initializedUiEditorVMs.add(vm);
+            this.workspaceToCode({ type: 'change' });
+        }
         console.log('11111111111111111111')
     }
     handleMonitorsUpdate (monitors) {
@@ -811,6 +873,7 @@ class Blocks extends React.Component {
             onRequestCloseExtensionLibrary,
             onRequestCloseCustomProcedures,
             toolboxXML,
+            uiEditorAvailable,
             updateMetrics: updateMetricsProp,
             useCatBlocks,
             workspaceMetrics,
@@ -895,6 +958,7 @@ Blocks.propTypes = {
     stageSize: PropTypes.oneOf(Object.keys(STAGE_DISPLAY_SIZES)).isRequired,
     theme: PropTypes.instanceOf(Theme),
     toolboxXML: PropTypes.string,
+    uiEditorAvailable: PropTypes.bool,
     updateMetrics: PropTypes.func,
     updateToolboxState: PropTypes.func,
     useCatBlocks: PropTypes.bool,

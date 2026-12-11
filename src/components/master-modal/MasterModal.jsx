@@ -1,156 +1,129 @@
 import React, { useEffect, useState } from 'react';
+import formatMessage from 'format-message';
+import {FormattedMessage} from 'react-intl';
 import styles from './MasterModal.css';
 import bricksImg from './images/bricks.png';
 import robotImg from './images/robot.png';
 import microbitImg from './images/microbit.png';
-import formatMessage  from 'format-message';
-import {FormattedMessage} from 'react-intl';
-const MasterModal = ({ onRequestClose, handleData }) => {
-  const [selected, setSelected] = useState(() => {
-    // 从全局 window 读取已保存的状态
-    if (window.masterSelectedState) {
-      return [...window.masterSelectedState];
-    }
-    return [false, false, false];
-  });
+import serialImg from '../connect-modal/serialTab.png';
 
-  // 每次状态变化时，保存到全局 window
+// 卡片顺序对应 gui-logic 中从 1 开始的设备编号。新卡片放在末尾，保留前三个设备的编号。
+const devices = [
+  { name: 'ICBricks', img: bricksImg },
+  { name: 'ICRobot', img: robotImg },
+  { name: 'Microbit', img: microbitImg },
+  // 使用项目已有的串口图标作为 AI Board 的设备图。
+  { name: 'AI Board', img: serialImg },
+];
+
+const MasterModal = ({ onRequestClose, handleData }) => {
+  // 按当前设备数恢复选中状态，兼容只保存了前三个设备的旧状态。
+  const [selected, setSelected] = useState(() => devices.map((device, index) =>
+    Boolean(window.masterSelectedState?.[index])
+  ));
+  const [isChangingDevice, setIsChangingDevice] = useState(false);
+
   useEffect(() => {
     window.masterSelectedState = selected;
   }, [selected]);
 
-  // 点击设备
-  // const selectDevice = async(index) => {
-  //   if (selected[index]) return; // 已选择则不重复
-  //   const newState = [...selected];
-  //   newState[index] = true;
-  //   setSelected(newState);
-  //   await new Promise(resolve => setTimeout(resolve, 1000));
-  //   handleData({
-  //     type: 'close',
-  //     data: { message: newState }
-  //   });  
-  //   await new Promise(resolve => setTimeout(resolve, 200));
-  //   handleData({
-  //     type: 'open',
-  //     data: { message: index+1 }
-  //   });
-
-  // };
-
   const selectDevice = async (index) => {
-    // 如果当前已经选中该设备，就不重复操作
-    if (selected[index]) return;
+    if (selected[index] || isChangingDevice) return;
+    setIsChangingDevice(true);
 
-    // 找到当前选中的设备索引
-    const currentSelectedIndex = selected.findIndex(v => v === true);
-
-    // 复制状态
-    const newState = [...selected];
-
-    // 如果有其他设备已被选中，先取消它
-    if (currentSelectedIndex !== -1) {
-      newState[currentSelectedIndex] = false;
-      setSelected([...newState]);
-      await new Promise(resolve => setTimeout(resolve, 200)); // 小延迟模拟“关闭动画”
-      handleData({
-        type: 'close',
-        data: { message: [...newState] }
-      });
+    try {
+      // 先清除旧设备的选中状态，再广播新状态。保留现有工具箱处理设备切换事件的顺序。
+      if (selected.some(Boolean)) {
+        const cleared = devices.map(() => false);
+        setSelected(cleared);
+        await new Promise(resolve => setTimeout(resolve, 200));
+        await handleData({ type: 'close', data: { message: cleared } });
+      }
+      const nextSelected = devices.map((device, deviceIndex) => deviceIndex === index);
+      setSelected(nextSelected);
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      await handleData({ type: 'close', data: { message: nextSelected } });
+      // 等上一台设备释放连接后再打开下一台的连接窗口，避免串口仍被旧设备占用。
+      await new Promise(resolve => setTimeout(resolve, 200));
+      await handleData({ type: 'open', data: { message: index + 1 } });
+    } finally {
+      setIsChangingDevice(false);
     }
-
-    // 选中新设备
-    newState[index] = true;
-    setSelected([...newState]);
-    await new Promise(resolve => setTimeout(resolve, 1000));
-    handleData({
-      type: 'close',
-      data: { message: [...newState] }
-    });
-    await new Promise(resolve => setTimeout(resolve, 200));
-    handleData({
-      type: 'open',
-      data: { message: index + 1 }
-    });
   };
 
-  // 点击红色减号
-  const deselectDevice = async(index, e) => {
-    let result = confirm(
-        formatMessage({
-            id: 'gui.alert.confirmchangemode',
-            default: 'This operation will clear the workspace. Continue?',
-            description: 'gui.alert.confirmchangemode'
-        })
-    );
-    if(result){
-      e.stopPropagation();
-      const newState = [...selected];
-      newState[index] = false;
-      setSelected(newState);
-      await new Promise(resolve => setTimeout(resolve, 1000));  
-      handleData({
-        type: 'close',
-        data: { message: newState }
-      });
-    }
-   
-  };
+  const deselectDevice = async (index) => {
+    if (!confirm(formatMessage({
+      id: 'gui.alert.confirmchangemode',
+      default: 'This operation will clear the workspace. Continue?',
+      description: 'gui.alert.confirmchangemode'
+    }))) return;
 
-  const devices = [
-    { name: 'ICBricks', img: bricksImg },
-    { name: 'ICRobot', img: robotImg },
-    { name: 'Microbit', img: microbitImg },
-  ];
+    const nextSelected = [...selected];
+    nextSelected[index] = false;
+    setSelected(nextSelected);
+    setIsChangingDevice(true);
+    try {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      await handleData({ type: 'close', data: { message: nextSelected } });
+    } finally {
+      setIsChangingDevice(false);
+    }
+  };
 
   return (
     <div className={styles.modalOverlay}>
       <div className={styles.modalContent}>
-        {/* 标题栏 */}
         <div className={styles.modalHeader}>
-          <h2 style={{color:'black'}}> <FormattedMessage
-                    defaultMessage="select device"
-                    description="select device"
-                    id="gui.master.selectDevice"
-                />
+          <h2 style={{color: 'black'}}>
+            <FormattedMessage
+              defaultMessage="select device"
+              description="select device"
+              id="gui.master.selectDevice"
+            />
           </h2>
-          <button className={styles.closeButton} onClick={onRequestClose}>
+          <button
+            type="button"
+            className={styles.closeButton}
+            disabled={isChangingDevice}
+            onClick={onRequestClose}
+            aria-label={formatMessage({ id: 'gui.cards.close', default: 'Close' })}
+          >
             &times;
           </button>
         </div>
         <hr />
 
-        {/* 设备选择表格 */}
-        <table>
-          <tbody>
-            <tr>
-              {devices.map((dev, index) => (
-                <td key={dev.name}>
-                  <div
-                    className={styles.cellContent}
-                    onClick={() => selectDevice(index)}
+        {/* CSS 限制每行最多三个设备。选择与取消各用独立按钮，支持键盘操作。 */}
+        <ul className={styles.deviceGrid}>
+          {devices.map((device, index) => (
+            <li key={device.name} className={styles.cellContent}>
+              <button
+                type="button"
+                className={styles.deviceButton}
+                aria-pressed={selected[index]}
+                disabled={selected[index] || isChangingDevice}
+                onClick={() => selectDevice(index)}
+              >
+                <span className={styles.deviceName}>{device.name}</span>
+                <img src={device.img} alt="" />
+              </button>
+              {selected[index] && (
+                <>
+                  <div className={styles.overlay} />
+                  <button
+                    type="button"
+                    className={styles.closeBtn}
+                    disabled={isChangingDevice}
+                    onClick={() => deselectDevice(index)}
+                    aria-label={`${formatMessage({ id: 'gui.prompt.cancel', default: 'Cancel' })} ${device.name}`}
                   >
-                    {/* 半透明遮罩层 */}
-                    {selected[index] && <div className={styles.overlay}></div>}
-
-                    {/* 红色减号按钮 */}
-                    {selected[index] && (
-                      <div
-                        className={styles.closeBtn}
-                        onClick={(e) => deselectDevice(index, e)}
-                      >
-                        -
-                      </div>
-                    )}
-
-                    <p style={{color:'black'}}>{dev.name}</p>
-                    <img src={dev.img} alt={dev.name} />
-                  </div>
-                </td>
-              ))}
-            </tr>
-          </tbody>
-        </table>
+                    −
+                  </button>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
       </div>
     </div>
   );

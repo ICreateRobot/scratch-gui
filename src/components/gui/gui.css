@@ -94,6 +94,11 @@
     white-space: nowrap;
 }
 
+/* .tab 的 display: flex 会覆盖浏览器对 hidden 的默认样式，下载模式下需明确隐藏。 */
+.tab[hidden] {
+    display: none;
+}
+
 [dir="ltr"] .tab {
     margin-left: -0.5rem;
 }
@@ -189,6 +194,14 @@
 
 .tab-panel.is-selected {
     display: flex;
+}
+
+/* 限制在左侧标签面板内。窗口较窄时在此滚动，避免画布和属性面板的最小宽度挤动右侧代码编辑器。 */
+.ai-board-editor-workspace {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    overflow: auto;
 }
 
 .blocks-wrapper {

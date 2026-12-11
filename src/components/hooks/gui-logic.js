@@ -12,6 +12,8 @@ import {MicropythonFsHex }  from '@microbit/microbit-fs';
 import { microbitBoardId } from '@microbit/microbit-universal-hex';
 
 import {safeSerialWrite} from '../utils/safeSerialWrite'
+import useUiEditorStore from '../ui-editor/stores/useStore.js';
+import useIoTStore from '../iot/stores/useStore.js';
 let attemptCount = 0;
 let extensionSelect = [false, false, false];
 let isRecive = false;
@@ -52,7 +54,7 @@ export const useGuiLogic = (props) => {
     const [open, setOpen] = useState(false);
     const [selected, setSelected] = useState(null);
     const [selectedIndex, setSelectedIndex] = useState(1);
-    const [pythonCode, setPythonCode] = useState('print("Hello, World!")');
+    const [pythonCode, setPythonCode] = useState(() => codeModule.getCode());
     const [childData, setChildData] = useState(1);
     const [isTrain, setIsTrain] = useState(false);
     const [isBricks, setbricks] = useState(false);
@@ -65,6 +67,7 @@ export const useGuiLogic = (props) => {
     if (current === 'ICBricks') return '1';
     if (current === 'ICRobot') return '2';
     if (current === 'Microbit') return '3';
+    if (current === 'AI Board') return '4';
     return '2'; // 包括 '' 或其他情况
     });
     const [isLoading, setIsLoading] = useState(false);
@@ -573,11 +576,10 @@ export const useGuiLogic = (props) => {
         });
     }, []);
     useEffect(() => {
-        const intervalId = setInterval(() => {
-            setPythonCode(prevCode => codeModule.getCode());
-        }, 1000);
-
-        return () => clearInterval(intervalId);
+        // 同步显示画布和积木的生成结果，也沿用导入、手动编辑与导出的公共代码源。
+        const unsubscribe = codeModule.subscribe(setPythonCode);
+        setPythonCode(codeModule.getCode());
+        return unsubscribe;
     }, []);
 
     useEffect(() => {
@@ -1520,7 +1522,9 @@ export const useGuiLogic = (props) => {
             })
         );
         if (result) {
-            vm.stopAll()
+            // 确认后立即同步 VM。进入下载模式会停止已有脚本，返回互动模式恢复执行权限。
+            PROPS.vm.runtime.setScriptExecutionEnabled(showCode);
+            if (showCode) PROPS.vm.stopAll();
             let enableChange = false;
             if (getCurrent().length > 0) enableChange = true;
             // if (!enableChange) {
@@ -1534,6 +1538,14 @@ export const useGuiLogic = (props) => {
             //     return;
             // }
 
+            // 只有确认切换编程模式后才清空画布。先清空，再切换标签和工具箱，
+            // 这样当前订阅仍能把空组件清单同步给 VM。
+            useUiEditorStore.getState().resetCanvas();
+            // 下载模式退出后，重新打开 IoT 时从空白画布开始。这里在模式更新前清理，
+            // 让 VM 和积木工作区先收到清理事件。下载模式内切换标签时仍可继续编辑同一份布局。
+            if (showCode) {
+                useIoTStore.getState().resetCanvas();
+            }
             setModeValue(mode);
             setShowCode(!showCode);
             setShowCodeDb(!showCode);
@@ -2298,6 +2310,9 @@ export const useGuiLogic = (props) => {
                 if (window.__serialPort.readable || window.__serialPort.writable) await window.__serialPort.close();
                 handleConnectData({ type: "isOpenPort", data: { message: false } });
                 window.__serialPort = null;
+                window.__serialPortInfo = null;
+                window.__serialReader = null;
+                window.__serialWriter = null;
             }
         } catch (err) {
             console.error("断开失败:", err);
@@ -2311,7 +2326,8 @@ export const useGuiLogic = (props) => {
         //     console.log("当前运行在浏览器环境");
         // }
 
-        handleDisConnectBlePort()
+        // 设备切换前先完成串口和蓝牙的清理。连接弹窗打开时会从全局读取仍在使用的端口。
+        await handleDisConnectBlePort();
         stopAll.postMessage(true);
         if(args.type=='open'){
             let extension = args.data.message;
@@ -2430,9 +2446,22 @@ export const useGuiLogic = (props) => {
                 codeModule.setCode('');
                 PROPS.onRequestCloseMasterModal()
                 onClickConnect()
+            } else if (extension === 4) {
+                // AI Board 使用 Python，切换设备时同步更新语言，避免沿用 ICBricks 的 Lua。
+                // UI Editor 扩展仍由 GUI 在 AI Board 下载模式下加载。
+                setLan('Python');
+                setLanMode('Python');
+                setCurrentExtension('4');
+                setCurrent('AI Board');
+                setExtensionName('AI Board');
+                setIsBricks(false);
+                setIsRobot(false);
+                PROPS.onRequestCloseMasterModal();
+                onClickConnect();
+                return;
             }
             channelMode.postMessage(!getShowCodeDb())
-        }else if(args.type='close'){
+        }else if(args.type==='close'){
             channelMasterClose.postMessage(args.data.message);
             if (!args.data.message[1]) {
                 stopAll.postMessage(true);

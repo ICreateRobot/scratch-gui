@@ -401,6 +401,7 @@ import {QRCodeSVG} from 'qrcode.react';
 
 import {getLastTime,setLastTime} from '../utils/utils'
 import {safeSerialWrite} from '../utils/safeSerialWrite'
+import {AI_BOARD_SERIAL_FILTER, listenToAiBoardSerial} from '../utils/ai-board-serial';
 import scanDevice from './scanDevice.svg'
 
 import scanBn from './scanBn.png'
@@ -419,12 +420,15 @@ let daplink;
 let isCheckMicrobit=false
 let heartTime;
 let timeSpace;
+const AI_BOARD_BAUD_RATE = 115200;
 window.hasResponse=false;
-/** 串口全局监听（保持不变） */
+/** 串口全局拔出监听 */
 if (!window.__serialDisconnectBound) {
   window.__serialDisconnectBound = true;
   try{
     navigator.serial.addEventListener("disconnect", async (event) => {
+      // Web Serial 会报告其他端口的拔出事件，只清理当前连接的端口。
+      if (event.target !== window.__serialPort) return;
       console.warn(" 全局监听：串口设备已拔出", event);
       setVersion(['microbit',''])
       setVersion(['icrobot',''])
@@ -432,7 +436,6 @@ if (!window.__serialDisconnectBound) {
       if(heartTime){
         clearInterval(heartTime)
       }
-      if (event.target !== window.__serialPort) return
       alert(formatMessage({
                     id: 'gui.connect.serialDisconnect',
                     default: 'Serial connection disconnected',
@@ -597,7 +600,8 @@ const ConnectTabs = ({ onRequestClose, handleConnectData, portData }) => {
   const [portInfo, setPortInfo] = useState(
     window.__serialPort?.getInfo ? window.__serialPort.getInfo() : null
   );
-  const [usb, setUsb] = useState(window.__microbitUSB || null);
+  // micro:bit 的 WebUSB 连接状态只用于 micro:bit，避免将它显示为 AI Board 已连接。
+  const [usb, setUsb] = useState(getCurrent() === 'AI Board' ? null : window.__microbitUSB || null);
 
   const [loading, setLoading] = useState(false);
   const readerRef = useRef(window.__serialReader || null);
@@ -626,9 +630,9 @@ const ConnectTabs = ({ onRequestClose, handleConnectData, portData }) => {
 
   useEffect(() => {
     window.__onSerialDeviceRemoved = () => {
+      // 全局拔出监听已广播断开事件，此处只更新打开的弹窗，避免重复广播。
       setPort(null);
       setPortInfo(null);
-      handleConnectData({ type: "isOpenPort", data: { message: false } });
     };
     return () => delete window.__onSerialDeviceRemoved;
   }, []);
@@ -894,8 +898,36 @@ const ConnectTabs = ({ onRequestClose, handleConnectData, portData }) => {
   // };
 
   const handleScanAndConnect = async () => {
+    const currentDevice = getCurrent();
     try {
       setLoading(true)
+
+      if (currentDevice === 'AI Board') {
+        // 在扫描按钮的点击处理里直接打开浏览器端口选择器，只列出符合 AI Board USB 标识的端口。
+        const newPort = await navigator.serial.requestPort({ filters: [AI_BOARD_SERIAL_FILTER] });
+        const info = newPort.getInfo();
+        const toHex = value => value == null ? null : `0x${value.toString(16).padStart(4, '0').toUpperCase()}`;
+        // 授权后、打开前记录识别信息，即使端口被占用也能拿到 VID/PID。波特率记录的是本次尝试值。
+        console.info('[AI Board] 串口扫描', {
+          port: newPort,
+          usbVendorId: toHex(info.usbVendorId),
+          usbProductId: toHex(info.usbProductId),
+          baudRate: AI_BOARD_BAUD_RATE,
+        });
+        await newPort.open({ baudRate: AI_BOARD_BAUD_RATE });
+
+        window.__serialPort = newPort;
+        window.__serialPortInfo = info;
+        // 固件可能在打开端口后主动发送消息，所以在关闭连接弹窗前就启动读取。
+        // 读取任务跟随串口连接，由现有断开流程取消，弹窗关闭后仍会继续记录回传。
+        listenToAiBoardSerial(newPort);
+        setPort(newPort);
+        setPortInfo(info);
+        handleConnectData({ type: 'isOpenPort', data: { message: true } });
+        setLoading(false);
+        onRequestClose();
+        return;
+      }
 
       if (getCurrent()=='Microbit') {
         console.log("检测到 micro:bit，启用双连接 (USB + Serial)");
@@ -1045,6 +1077,18 @@ const ConnectTabs = ({ onRequestClose, handleConnectData, portData }) => {
       
     } catch (err) {
       setLoading(false)
+      if (currentDevice === 'AI Board') {
+        // 用户关闭浏览器端口选择器时允许重新扫描。打开失败沿用项目已有的串口错误提示。
+        if (err?.name !== 'NotFoundError') {
+          console.error('[AI Board] 串口连接失败:', err);
+          showToast(formatMessage({
+            id: 'gui.connect.serialCatchfailedDevice',
+            default: 'Serial port connection failed',
+            description: 'gui.connect.serialCatchfailedDevice',
+          }));
+        }
+        return;
+      }
       console.error("连接失败:", err);
       const msg = err?.message || "";
       if (
@@ -1315,7 +1359,12 @@ const ConnectTabs = ({ onRequestClose, handleConnectData, portData }) => {
                   clearInterval(heartTime)
                 }
                 
-                heartTime=setInterval(async ()=>{
+                const heartbeat = setInterval(async ()=>{
+                  // 切换设备后，旧心跳只停止自身，避免超时回调关闭新设备的串口。
+                  if (getCurrent() !== 'ICRobot' || window.__serialPort !== serialPort) {
+                    clearInterval(heartbeat);
+                    return;
+                  }
                   if(Date.now()-getLastTime()>5000){
                     // console.log('发送了心跳')
                     await safeSerialWrite(
@@ -1325,12 +1374,13 @@ const ConnectTabs = ({ onRequestClose, handleConnectData, portData }) => {
                     
                   }
 
-                  if(Date.now()-timeSpace>5000){
+                  if(getCurrent() === 'ICRobot' && window.__serialPort === serialPort && Date.now()-timeSpace>5000){
                     console.log('qqqqqqqq')
                     handleDisconnect()
                   }
                   
                 },2000)
+                heartTime = heartbeat;
                 
                 handleConnectData({
                   type: "isOpenPort",
@@ -1422,10 +1472,15 @@ const ConnectTabs = ({ onRequestClose, handleConnectData, portData }) => {
         setPort(null);
         setPortInfo(null);
         window.__serialPort = null;
+        window.__serialPortInfo = null;
+        window.__serialReader = null;
+        window.__serialWriter = null;
+        readerRef.current = null;
+        writerRef.current = null;
       }
 
        // ✅ 新增：断开 WebUSB
-       if (window.__microbitUSB) {
+       if (getCurrent() !== 'AI Board' && window.__microbitUSB) {
         try {
           await window.__daplink.disconnect()
           await window.__microbitUSB.close();
@@ -2257,7 +2312,11 @@ const bleIcon = bleIcons[accent]
       </div>
     )}
         <div className={styles.headerRow}>
-          <button className={styles.closeButton} onClick={onRequestClose}>
+          <button
+            className={styles.closeButton}
+            onClick={onRequestClose}
+            disabled={deviceType === 'AI Board' && loading}
+          >
             ✕
           </button>
         </div>
@@ -2323,7 +2382,8 @@ const bleIcon = bleIcons[accent]
             </div>
           ))} */}
 
-          {["serial", "bluetooth"].map((key) => {
+          {/* AI Board 目前仅支持有线串口，其他设备继续使用各自已有的连接选项。 */}
+          {(deviceType === 'AI Board' ? ['serial'] : ['serial', 'bluetooth']).map((key) => {
             const disabled = isTabDisabled(key);
 
             return (
@@ -2390,7 +2450,7 @@ const bleIcon = bleIcons[accent]
                   <button
                     className={`${styles.serialBtn} ${styles.scanBtn}`}
                     onClick={handleScanAndConnect}
-                    disabled={!!(port || usb)}
+                    disabled={!!(port || usb) || (deviceType === 'AI Board' && loading)}
                   >
                     <img style={{width:'20px',height:"20px"}} src={scanBn}></img>
                     {(port || usb) ? formatMessage({

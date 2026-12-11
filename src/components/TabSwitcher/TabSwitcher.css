@@ -45,6 +45,85 @@
 .tabswitcher-programe-down{
     background-color: $tabswitcher-programe-down-lightordark;
 }
+
+.board-download {
+    display: flex;
+    height: 100%;
+}
+
+.board-download-preview {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: 1;
+    min-width: 0;
+}
+
+.board-download-actions {
+    flex: 0 0 70px;
+}
+
+.board-download-button {
+    width: 60px;
+    height: 60px;
+    border-radius: 8px;
+    border: none;
+    background: transparent;
+    cursor: pointer;
+}
+
+.board-download-button:focus-visible {
+    outline: 2px solid $text-primary;
+    outline-offset: -2px;
+}
+
+.board-download-button img {
+    display: block;
+    max-width: 100%;
+    margin: auto;
+}
+
+/* 等待 AI Board 返回下载结果时，在原图标位置显示加载环。 */
+.board-download-button[aria-busy="true"] {
+    cursor: wait;
+}
+
+.board-download-spinner {
+    display: block;
+    box-sizing: border-box;
+    width: 28px;
+    height: 28px;
+    margin: auto;
+    border: 3px solid $looks-secondary;
+    border-right-color: transparent;
+    border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .board-download-spinner {
+        animation: board-download-spin 0.8s linear infinite;
+    }
+}
+
+@keyframes board-download-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+.ai-board-illustration,
+.microbit-illustration {
+    display: block;
+    max-width: 94%;
+    height: 150px;
+    max-height: 96%;
+    object-fit: contain;
+}
+
+.ai-board-illustration {
+    color: $looks-secondary;
+}
+
 .tabswitcher-control-first{
     background-color: $tabswitcher-control-first-lightordark;
 }

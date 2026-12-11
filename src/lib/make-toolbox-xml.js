@@ -8,6 +8,9 @@ const categorySeparator = '<sep gap="36"/>';
 
 const blockSeparator = '<sep gap="36"/>'; // At default scale, about 28px
 
+// 两个编辑器扩展只在 AI Board 下载模式下展示，积木定义仍由 VM 保留。
+export const aiBoardEditorCategories = ['UIEditor', 'UIIoT'];
+
 const translate = (id, english) => {
     if (LazyScratchBlocks.isLoaded()) {
         return LazyScratchBlocks.get().ScratchMsgs.translate(id, english);
@@ -1088,10 +1091,11 @@ const xmlClose = '</xml>';
  * @param {?string} backdropName - The name of the default selected backdrop dropdown.
  * @param {?string} soundName -  The name of the default selected sound dropdown.
  * @param {?object} colors - The colors for the theme.
+ * @param {boolean} aiBoardDownloadMode - 是否处于 AI Board 的下载模式。
  * @returns {string} - a ScratchBlocks-style XML document for the contents of the toolbox.
  */
 const makeToolboxXML = function (isInitialSetup, isStage = true, targetId, categoriesXML = [],
-    costumeName = '', backdropName = '', soundName = '', colors = defaultBlockColors) {
+    costumeName = '', backdropName = '', soundName = '', colors = defaultBlockColors, aiBoardDownloadMode = false) {
     isStage = isInitialSetup || isStage;
     const gap = [categorySeparator];
 
@@ -1148,6 +1152,7 @@ const makeToolboxXML = function (isInitialSetup, isStage = true, targetId, categ
     }
 
     for (const extensionCategory of categoriesXML) {
+        if (aiBoardEditorCategories.includes(extensionCategory.id) && !aiBoardDownloadMode) continue;
         everything.push(gap, extensionCategory.xml);
     }
 

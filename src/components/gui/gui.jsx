@@ -1,7 +1,7 @@
 import classNames from 'classnames';
 import omit from 'lodash.omit';
 import PropTypes from 'prop-types';
-import React from 'react';
+import React, {useEffect, useLayoutEffect} from 'react';
 import {defineMessages, FormattedMessage, injectIntl, intlShape} from 'react-intl';
 import {connect} from 'react-redux';
 import MediaQuery from 'react-responsive';
@@ -42,6 +42,15 @@ import CodeMirrorComponent from 'scratch-gui/src/components/CodeMirrorComponent/
 import {STAGE_SIZE_MODES, FIXED_WIDTH, UNCONSTRAINED_NON_STAGE_WIDTH} from '../../lib/layout-constants';
 import {resolveStageSize} from '../../lib/screen-utils';
 import {Theme} from '../../lib/themes';
+import {aiBoardEditorCategories} from '../../lib/make-toolbox-xml';
+import {
+    BLOCKS_TAB_INDEX,
+    COSTUMES_TAB_INDEX,
+    SOUNDS_TAB_INDEX,
+    VARIABLES_TAB_INDEX,
+    UI_EDITOR_TAB_INDEX,
+    IOT_TAB_INDEX
+} from '../../reducers/editor-tab';
 
 import {isRendererSupported, isBrowserSupported} from '../../lib/tw-environment-support-prober';
 
@@ -50,6 +59,8 @@ import addExtensionIcon from './icon--extensions.svg';
 import codeIcon from '!../../lib/tw-recolor/build!./icon--code.svg';
 import costumesIcon from '!../../lib/tw-recolor/build!./icon--costumes.svg';
 import soundsIcon from '!../../lib/tw-recolor/build!./icon--sounds.svg';
+import uiEditorIcon from '!../../lib/tw-recolor/build!./icon--uiEditor.svg';
+import iotIcon from '!../../lib/tw-recolor/build!./icon--iot.svg';
 
 import LoadingOverlay from '../LoadingOverlay/LoadingOverlay.jsx';
 import BurnLogs from 'scratch-gui/src/components/Burn-logs/BurnLogs.jsx';
@@ -68,6 +79,18 @@ import codeModule from '../../../../../utils/global.js';
 import ChatAi from '../ChatAi/ChatAI.jsx'
 import Toast from '../toast/toast.jsx';//警告窗口
 import IotScan from '../iotScan/iotScan.jsx';//连接窗口
+
+import UiEditor from '../ui-editor/uiEditor.jsx';
+import useUiEditorStore from '../ui-editor/stores/useStore.js';
+
+import IOT from '../iot/App.jsx';
+
+// react-tabs 按 JSX 中的标签顺序编号。变量管理插件自行渲染标签和面板，
+// 把它映射到原生标签之后的空位，Redux 选中它时 react-tabs 就会隐藏原生面板。
+const EDITOR_TAB_INDICES = [
+    BLOCKS_TAB_INDEX, COSTUMES_TAB_INDEX, SOUNDS_TAB_INDEX, UI_EDITOR_TAB_INDEX, IOT_TAB_INDEX, VARIABLES_TAB_INDEX
+];
+
 const messages = defineMessages({
     addExtension: {
         id: 'gui.gui.addExtension',
@@ -273,6 +296,62 @@ const GUIComponent = props => {
         PROPS,
         onClickConnect
     });
+
+    useLayoutEffect(() => {
+        // 编辑器重挂载时按当前模式设置新 VM。独立播放器沿用原有的互动运行方式。
+        vm.runtime.setScriptExecutionEnabled(isPlayerOnly || !showCode);
+    }, [vm, isPlayerOnly, showCode]);
+
+    const aiBoardEditorsAvailable = showCode && extensionName === 'AI Board';
+    // 切换模式或设备的当次渲染即回到代码，避免短暂选中一个已经隐藏的标签。
+    const isAiBoardEditorTab = activeTabIndex === UI_EDITOR_TAB_INDEX || activeTabIndex === IOT_TAB_INDEX;
+    const shouldReturnToCode = isAiBoardEditorTab ? !aiBoardEditorsAvailable : showCode;
+    const activeEditorTab = shouldReturnToCode ? BLOCKS_TAB_INDEX : activeTabIndex;
+    const uiEditorSelected = activeEditorTab === UI_EDITOR_TAB_INDEX;
+    const iotSelected = activeEditorTab === IOT_TAB_INDEX;
+    const selectedTabIndex = EDITOR_TAB_INDICES.indexOf(activeEditorTab);
+    useEffect(() => {
+        // 把回退后的标签同步到 Redux，重新进入 AI Board 下载模式时从代码页开始。
+        if (activeEditorTab !== activeTabIndex) {
+            onActivateTab(activeEditorTab);
+        }
+    }, [activeEditorTab, activeTabIndex, onActivateTab]);
+    useEffect(() => {
+        if (!aiBoardEditorsAvailable) return undefined;
+
+        // 进入 AI Board 下载模式即加载两套积木，点击标签前也能在代码页使用。
+        // 重复切换时复用 VM 中的注册，退出时由工具箱隐藏分类，已有项目仍可识别这些积木。
+        const {extensionManager, runtime} = vm;
+        for (const id of aiBoardEditorCategories) {
+            if (!extensionManager.isExtensionLoaded(id)) {
+                extensionManager.loadExtensionIdSync(id);
+            }
+        }
+
+        const syncComponents = () => {
+            // 和 Python 初始化共用组件名称。旧画布含有缺失名称或重名时，
+            // 下拉框也要使用生成代码里的名称，积木才能找到对应对象。
+            const snapshot = useUiEditorStore.getState().getPythonComponents()
+                .map(({type, id, name}) => ({type, id, name}));
+            runtime.emit('UI_EDITOR_COMPONENTS_CHANGED', snapshot);
+        };
+
+        // 每次用画布的完整清单更新积木。只有组件身份和名称变化时才刷新，
+        // 因此拖动、调整大小、改颜色和切换选中项都不会重建积木列表。
+        syncComponents();
+        return useUiEditorStore.subscribe(({components}, previous) => {
+            const oldComponents = previous.components;
+            if (components === oldComponents) return;
+            if (components.length !== oldComponents.length || components.some((component, index) => {
+                const oldComponent = oldComponents[index];
+                return component?.id !== oldComponent?.id ||
+                    component?.type !== oldComponent?.type ||
+                    component?.name !== oldComponent?.name;
+            })) {
+                syncComponents();
+            }
+        });
+    }, [aiBoardEditorsAvailable, vm]);
 
     const tabClassNames = {
         tabs: styles.tabs,
@@ -489,10 +568,10 @@ const GUIComponent = props => {
                             <Tabs
                                 forceRenderTabPanel
                                 className={tabClassNames.tabs}
-                                selectedIndex={activeTabIndex}
+                                selectedIndex={selectedTabIndex}
                                 selectedTabClassName={tabClassNames.tabSelected}
                                 selectedTabPanelClassName={tabClassNames.tabPanelSelected}
-                                onSelect={onActivateTab}
+                                onSelect={position => onActivateTab(EDITOR_TAB_INDICES[position])}
                             >
                                 <TabList className={tabClassNames.tabList} style={{
                                     position: 'relative',
@@ -509,9 +588,13 @@ const GUIComponent = props => {
                                             id="gui.gui.codeTab"
                                         />
                                     </Tab>
+                                    {/* 搜索插件会直接把搜索框追加到标签栏。切换模式时保留标签节点的顺序，
+                                        用 hidden 隐藏，用 disabled 阻止 react-tabs 的键盘导航选中它们。 */}
                                     <Tab
                                         className={tabClassNames.tab}
-                                        onClick={onActivateCostumesTab}
+                                        disabled={showCode}
+                                        hidden={showCode}
+                                        onClick={showCode ? undefined : onActivateCostumesTab}
                                     >
                                         <img
                                             draggable={false}
@@ -533,7 +616,9 @@ const GUIComponent = props => {
                                     </Tab>
                                     <Tab
                                         className={tabClassNames.tab}
-                                        onClick={onActivateSoundsTab}
+                                        disabled={showCode}
+                                        hidden={showCode}
+                                        onClick={showCode ? undefined : onActivateSoundsTab}
                                     >
                                         <img
                                             draggable={false}
@@ -545,6 +630,36 @@ const GUIComponent = props => {
                                             id="gui.gui.soundsTab"
                                         />
                                     </Tab>
+                                    {/* 下载模式下 UI Editor 和 IoT 紧跟代码。保留隐藏标签的节点，
+                                        让两个标签始终排在搜索等插件追加的内容之前。 */}
+                                    <Tab
+                                        className={tabClassNames.tab}
+                                        disabled={!aiBoardEditorsAvailable}
+                                        hidden={!aiBoardEditorsAvailable}
+                                    >
+                                        <img
+                                            alt=""
+                                            draggable={false}
+                                            src={uiEditorIcon()}
+                                        />
+                                        <FormattedMessage
+                                            defaultMessage="UI Editor"
+                                            description="Button to get to the AI Board UI editor panel"
+                                            id="gui.gui.uieditorTab"
+                                        />
+                                    </Tab>
+                                    <Tab
+                                        className={tabClassNames.tab}
+                                        disabled={!aiBoardEditorsAvailable}
+                                        hidden={!aiBoardEditorsAvailable}
+                                    >
+                                        <img alt="" draggable={false} src={iotIcon()} />
+                                        <FormattedMessage
+                                            defaultMessage="IoT"
+                                            description="Button to get to the AI Board IoT editor panel"
+                                            id="gui.gui.iotTab"
+                                        />
+                                    </Tab>
                                 </TabList>
                                 <TabPanel className={tabClassNames.tabPanel}>
                                     <Box className={styles.blocksWrapper}>
@@ -552,13 +667,14 @@ const GUIComponent = props => {
                                             key={`${blocksId}/${theme.id}`}
                                             canUseCloud={canUseCloud}
                                             grow={1}
-                                            isVisible={blocksTabVisible}
+                                            isVisible={showCode ? activeEditorTab === BLOCKS_TAB_INDEX : blocksTabVisible}
                                             options={{
                                                 media: `${basePath}static/${theme.getBlocksMediaFolder()}/`
                                             }}
                                             stageSize={stageSize}
                                             onOpenCustomExtensionModal={onOpenCustomExtensionModal}
                                             theme={theme}
+                                            uiEditorAvailable={aiBoardEditorsAvailable}
                                             vm={vm}
                                         />
                                     </Box>
@@ -584,12 +700,25 @@ const GUIComponent = props => {
                                     </Box>
                                 </TabPanel>
                                 <TabPanel className={tabClassNames.tabPanel}>
-                                    {costumesTabVisible ? <CostumeTab
-                                        vm={vm}
-                                    /> : null}
+                                    {!showCode && costumesTabVisible ? <CostumeTab vm={vm} /> : null}
                                 </TabPanel>
                                 <TabPanel className={tabClassNames.tabPanel}>
-                                    {soundsTabVisible ? <SoundTab vm={vm} /> : null}
+                                    {!showCode && soundsTabVisible ? <SoundTab vm={vm} /> : null}
+                                </TabPanel>
+                                <TabPanel className={tabClassNames.tabPanel}>
+                                    {uiEditorSelected && (
+                                        <div className={styles.aiBoardEditorWorkspace}>
+                                            <UiEditor />
+                                        </div>
+                                    )}
+                                </TabPanel>
+                                <TabPanel className={tabClassNames.tabPanel}>
+                                    {/* 只在当前选中 IoT 时挂载页面，让画布按可见面板的尺寸初始化。 */}
+                                    {iotSelected && (
+                                        <div className={styles.aiBoardEditorWorkspace}>
+                                            <IOT isAiBoard={aiBoardEditorsAvailable} />
+                                        </div>
+                                    )}
                                 </TabPanel>
                             </Tabs>
                             {/* {backpackVisible ? (
@@ -704,7 +833,12 @@ const GUIComponent = props => {
 
                             {showCode && <div className={styles.codeAndTab}>
                                 {showCode && <CodeMirrorComponent theme={theme} code={pythonCode}/>}
-                                {showCode && <TabSwitcher serialData={data} onSendData={handleChildData} extension={currentExtension} isDown={isDown}/>}
+                                <TabSwitcher
+                                    extension={currentExtension}
+                                    isDown={isDown}
+                                    serialData={data}
+                                    onSendData={handleChildData}
+                                />
                             </div>}
 
                             {!showCode && <StageWrapper

@@ -113,7 +113,7 @@
 
 
 
-import {FormattedMessage} from 'react-intl';
+import {defineMessages, FormattedMessage} from 'react-intl';
 
 import formatMessage  from 'format-message';
 import React, { useState, useRef, useEffect, useCallback  } from 'react';
@@ -187,6 +187,7 @@ import consoleMotor from './console_motor.svg'
 import consoleLed from './conn_led.svg'
 
 import codeModule from '../../../../../utils/global.js'
+import {getPendingAiBoardUpload, isAiBoardSerialPort, uploadAiBoardCode} from '../utils/ai-board-serial';
 
 import runStop from './run_stop.svg'
 import runStopRed from './run_stopRed.svg'
@@ -644,6 +645,124 @@ const SerialMonitor = ({ serialData }) => {
     </div>
   );
 };
+const tabMessages = defineMessages({
+  download: {
+    id: 'download',
+    defaultMessage: 'download',
+    description: 'Button for download tab'
+  }
+});
+
+const getAccent = () => {
+  try {
+    const accent = JSON.parse(localStorage.getItem('tw:theme'))?.accent;
+    return ['blue', 'red', 'purple'].includes(accent) ? accent : 'green';
+  } catch {
+    return 'green';
+  }
+};
+
+const downMap = {
+  green: down,
+  red: downRed,
+  blue: downBlue,
+  purple: downPurple
+};
+
+// AI Board 和 micro:bit 共用下载按钮、主题图标和右侧按钮栏。
+const BoardDownload = ({children, onDownload, busy = false}) => (
+  <div className={`${styles.tabswitcherProgrameBack} ${styles.boardDownload}`}>
+    <div className={styles.boardDownloadPreview}>{children}</div>
+    <div className={`${styles.tabswitcherProgrameDown} ${styles.boardDownloadActions}`}>
+      <FormattedMessage {...tabMessages.download}>
+        {label => (
+          <button
+            aria-busy={busy || undefined}
+            aria-label={label}
+            className={styles.boardDownloadButton}
+            disabled={busy}
+            title={label}
+            type="button"
+            onClick={onDownload}
+          >
+            {busy ? <span aria-hidden="true" className={styles.boardDownloadSpinner} /> :
+              <img alt="" draggable={false} src={downMap[getAccent()]} />}
+          </button>
+        )}
+      </FormattedMessage>
+    </div>
+  </div>
+);
+
+const AiBoardDownload = () => {
+  const [upload, setUpload] = useState(() => getPendingAiBoardUpload(window.__serialPort));
+  useEffect(() => {
+    if (!upload) return undefined;
+
+    let active = true;
+    // 发送后继续显示动画，直到收到 program_result。串口写入或连接失败时也恢复按钮，方便重试。
+    upload.then(({error, failed}) => {
+      if (!active) return;
+      setUpload(null);
+      if (error) console.error('[AI Board] 串口下载失败', error);
+      if (error || failed) {
+        window.dispatchEvent(new CustomEvent('gui-toast', {detail: {
+          type: 'error',
+          message: formatMessage({id: 'gui.alert.downFailed', default: 'Download failed'})
+        }}));
+      }
+    });
+    return () => {
+      // 切换模式时只停止更新界面。重新进入下载模式后可以继续等待同一次上传。
+      active = false;
+    };
+  }, [upload]);
+
+  const handleDownload = () => {
+    const port = window.__serialPort;
+    if (!port?.writable || !isAiBoardSerialPort(port)) {
+      window.dispatchEvent(new CustomEvent('gui-toast', {detail: {
+        type: 'warning',
+        message: formatMessage({id: 'gui.firmware.microbitDisconnect', default: 'No device connected'})
+      }}));
+      return;
+    }
+
+    // 点击时读取 CodeMirror 和积木生成共用的编辑器文本，保留手写修改、缩进和末尾换行。
+    setUpload(uploadAiBoardCode(port, codeModule.getCode()));
+  };
+
+  return (
+    <BoardDownload onDownload={handleDownload} busy={!!upload}>
+      {/* 线图使用当前主题色，正方形区域对应实机屏幕，左右各有一枚实体按钮。 */}
+      <svg
+        aria-hidden="true"
+        className={styles.aiBoardIllustration}
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="3"
+        viewBox="0 0 244 156"
+      >
+        <rect x="10" y="9" width="224" height="138" rx="22" />
+        <rect x="68" y="24" width="108" height="108" rx="10" fill="currentColor" fillOpacity=".08" />
+        <rect x="77" y="33" width="90" height="90" rx="5" />
+        <rect x="25" y="63" width="31" height="30" rx="7" />
+        <rect x="188" y="63" width="31" height="30" rx="7" />
+        <circle cx="40.5" cy="78" r="7" />
+        <circle cx="203.5" cy="78" r="7" />
+        <path d="M88 53v-7a2 2 0 0 1 2-2h17 M137 112h17a2 2 0 0 0 2-2v-7" opacity=".55" />
+        <path d="M106 147v-6h32v6 M114 141v6m8-6v6m8-6v6" />
+        <circle cx="29" cy="28" r="3" />
+        <circle cx="215" cy="28" r="3" />
+        <circle cx="29" cy="129" r="3" />
+        <circle cx="215" cy="129" r="3" />
+      </svg>
+    </BoardDownload>
+  );
+};
+
 // 程序下载页面（包含机器人图和切换）
 const ProgramDownload = ({onSendData,extension,parentIsDown }) => {
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -733,35 +852,6 @@ const ProgramDownload = ({onSendData,extension,parentIsDown }) => {
       };
     }, []);
 
-    const getAccent = () => {
-      const themeStr = localStorage.getItem('tw:theme');
-    
-      // 没有主题 → 绿色
-      if (!themeStr) return 'green';
-    
-      try {
-        const theme = JSON.parse(themeStr);
-        const accent = theme?.accent;
-    
-        // 只允许这三种
-        if (['blue', 'red', 'purple'].includes(accent)) {
-          return accent;
-        }
-    
-        // 其它全部兜底绿色
-        return 'green';
-      } catch {
-        return 'green';
-      }
-    };
-  
-    const downMap={
-      green:down,
-      red:downRed,
-      blue:downBlue,
-      purple:downPurple
-    }
-  
     const downRunMap={
       green:downRun,
       red:downRunRed,
@@ -1042,7 +1132,6 @@ const ProgramDownload = ({onSendData,extension,parentIsDown }) => {
     );
   }else if(extension == '3'){
 
-    const downHand=downMap[getAccent()]
      const postDataToParent = async() =>{
         channelLoading.postMessage(true)
         let import_code='from microbit import *\nfrom ICreate import *\n';
@@ -1197,58 +1286,10 @@ const ProgramDownload = ({onSendData,extension,parentIsDown }) => {
       }
         // console.log(result)
       }
-     return (
-      <div className={styles.tabswitcherProgrameBack} style={{
-        display: 'flex', justifyContent: 'center', alignItems: 'center', position: 'relative',width:'100%',height:'100%'
-      }}>
-        <img draggable={false} style={{height:'150px',position:'relative',top:'8px',right:'30px'}} src={microbitHand}></img>
-
-         {/* 下载 & 运行按钮 */}
-          <div
-            className={styles.tabswitcherProgrameDown}
-            style={{
-              position: 'absolute',
-              right: '0',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '10px',
-              // backgroundColor:'#c9ffef',
-              height:'100%',
-              width:'70px'
-            }}
-          >
-            {/* <button
-              style={{
-                width: '60px',
-                height: '60px',
-                borderRadius: '8px',
-                // backgroundColor: '#B0E0E6',
-                border: 'none',
-                fontSize: '20px',
-                cursor: 'pointer',
-                background:'transparent'
-              }}
-              
-            >
-              <img src={down}></img>
-            </button> */}
-            <button
-              style={{
-                width: '60px',
-                height: '60px',
-                borderRadius: '8px',
-                // backgroundColor: '#00F5FF',
-                border: 'none',
-                fontSize: '20px',
-                cursor: 'pointer',
-                background:'transparent'
-              }}
-              onClick={postDataToParent}
-            >
-              <img draggable={false} src={downHand}></img>
-            </button>
-          </div>
-      </div>
+    return (
+      <BoardDownload onDownload={postDataToParent}>
+        <img alt="" className={styles.microbitIllustration} draggable={false} src={microbitHand} />
+      </BoardDownload>
     );
   }
   
@@ -2138,6 +2179,10 @@ const TabSwitcher = ({ serialData ,onSendData,extension,isDown  }) => {
   console.log(getCurrent())
   
   const currentDevice = getCurrent();
+  const isAiBoard = currentDevice === 'AI Board';
+  // 切换设备时始终有一个有效的标签，AI Board 只渲染下载页。
+  const visibleTab = isAiBoard ? 'download' : activeTab;
+  const tabs = isAiBoard ? ['download'] : ['download', 'control', 'monitor'];
   if (!currentDevice) {
     return (
       <div className={styles.total}>
@@ -2169,15 +2214,11 @@ const TabSwitcher = ({ serialData ,onSendData,extension,isDown  }) => {
     >
       {/* Tabs */}
       <div style={{ display: 'flex' }}>
-        {[
-          { key: 'download', label: 'download' },
-          { key: 'control', label: 'control' },
-          { key: 'monitor', label: 'monitor' },
-        ].map(({ key, label }) => (
+        {tabs.map(key => (
           <div
             key={key}
             onClick={() => setActiveTab(key)}
-            className={activeTab === key ? styles.tabswitcherTabsEqules : styles.tabswitcherTabsNoequles}
+            className={visibleTab === key ? styles.tabswitcherTabsEqules : styles.tabswitcherTabsNoequles}
             style={{
               padding: '10px 20px',
               // backgroundColor: activeTab === key ? '#32b7a6' : '#AEEEEE',
@@ -2188,19 +2229,7 @@ const TabSwitcher = ({ serialData ,onSendData,extension,isDown  }) => {
               marginRight: '2px',
             }}
           >
-            {/* {label} */}
-            {/* <FormattedMessage
-                defaultMessage={label}
-                description="Button in menu bar under settings to open desktop app settings"
-                id={key}
-            /> */}
-            {key === 'download' && (
-              <FormattedMessage
-                id="download"
-                defaultMessage="download"
-                description="Button for download tab"
-              />
-            )}
+            {key === 'download' && <FormattedMessage {...tabMessages.download} />}
             {key === 'control' && (
               <FormattedMessage
                 id="control"
@@ -2229,9 +2258,12 @@ const TabSwitcher = ({ serialData ,onSendData,extension,isDown  }) => {
           height: '83%',
         }}
       >
-        {activeTab === 'download' && <ProgramDownload  onSendData ={onSendData } extension={extension} parentIsDown={isDown}/>}
-        {activeTab === 'control' && <ControlPanelLayout extension={extension} />}
-        {activeTab === 'monitor' && <SerialMonitor serialData={serialData} extension={extension} />}
+        {visibleTab === 'download' && (isAiBoard ?
+          <AiBoardDownload /> :
+          <ProgramDownload onSendData={onSendData} extension={extension} parentIsDown={isDown} />
+        )}
+        {visibleTab === 'control' && <ControlPanelLayout extension={extension} />}
+        {visibleTab === 'monitor' && <SerialMonitor serialData={serialData} extension={extension} />}
       </div>
     </div>
   );

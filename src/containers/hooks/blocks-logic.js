@@ -6,7 +6,8 @@ import { setBlock } from '../../../../../utils/isAddMaster.js';
 import {setLan,getLan} from '../../../../../utils/lanMode.js'
 import { getIsRobot ,getDelete,setDelete,getCurrent, getDeletedCate,setDeletedCate,delCategro,getHiddenBlocks,setHiddenBlocks,delHiddenBlocks,getShowCodeDb,getAllLoaded,getLoadExtension} from 'scratch-gui/src/components/utils/utils.js';
 import {injectExtensionBlockTheme, injectExtensionCategoryTheme} from '../../lib/themes/blockHelpers';
-import makeToolboxXML from '../../lib/make-toolbox-xml';
+import makeToolboxXML, {aiBoardEditorCategories} from '../../lib/make-toolbox-xml';
+import useUiEditorStore from '../../components/ui-editor/stores/useStore.js';
 // ================== 核心逻辑 ==================
 export function createBlocksLogic(componentInstance) {
     const self = componentInstance
@@ -174,6 +175,8 @@ export function createBlocksLogic(componentInstance) {
 
                     if(getDeletedCate().includes(id)) continue
                     if(id=='k210') continue
+                    // AI Board 编辑器的分类由设备和模式决定，跳过旧的删除列表记录。
+                    if (aiBoardEditorCategories.includes(id)) continue;
                     if(id){
                         const match = downEnableCategories.some(cat =>
                             id === cat || id.startsWith(cat)
@@ -614,16 +617,42 @@ export function createBlocksLogic(componentInstance) {
         return false;
     }
 
+    function generateWorkspaceCode () {
+        try {
+            const {uiEditorAvailable} = self.props;
+            const generator = self.ScratchBlocks[uiEditorAvailable ? 'Python' : getLan()];
+            // 从当前画布生成一份完整的初始化代码。交给同一个 Python 生成器排序，
+            // 确保积木调用组件方法时，对应的组件已经创建。
+            const code = uiEditorAvailable ?
+                generator.workspaceToCode(self.workspace, useUiEditorStore.getState().generatePythonCode()) :
+                generator.workspaceToCode(self.workspace);
+            // AI Board 下载模式下，先导入固件的 Screen 和 bot 模块，再执行积木与画布生成的代码。
+            // 在两部分代码拼接完成后统一添加导入，保证 Background 等初始化语句能使用固件模块。
+            if (uiEditorAvailable) {
+                const aiBoardCode = `from Screen import *\nfrom bot import *\n\n${code}`;
+                // 保留 Python 生成器已安排好的缩进，代码预览和导出共用这份结果。
+                codeModule.setCode(aiBoardCode);
+                return aiBoardCode;
+            }
+            codeModule.setCode(indentPythonFunctions(unindentCode(code)));
+            return code;
+        } catch (error) {
+            // 生成失败时保留上次可用的代码，同时把问题留在开发者控制台。
+            if (self.props.uiEditorAvailable) console.error('AI Board Python generation failed', error);
+            return error.message;
+        }
+    }
+
     function workspaceToCode (event) {
-        
         // console.log('--------------------')
         console.log(event.type)
         // console.log(this.workspace.blockDB_)
-        if(event.type=='endDrag' || event.type=='change'){
+        // 右键删除、粘贴和撤销也会修改 AI Board 程序，且可能没有拖拽结束事件。
+        const aiBoardEdit = self.props.uiEditorAvailable && ['create', 'delete', 'move'].includes(event.type);
+        if(event.type=='endDrag' || event.type=='change' || aiBoardEdit){
             //绿旗能不能执行
             setBlock(false)
             let eventWhenBlocks = [];
-            let code;
             // console.log(typeof this.workspace.blockDB_)
             console.log(self.workspace.blockDB_)
 
@@ -688,33 +717,7 @@ export function createBlocksLogic(componentInstance) {
             }
             
 
-            try {
-                const generatorName = getLan();
-                console.log('language',generatorName)
-                // alert(this.ScratchBlocks.Python.workspaceToCode())
-                code = self.ScratchBlocks[generatorName].workspaceToCode(self.workspace);
-                console.log(code)
-                // setCode(code)
-                // console.log(code)
-                // console.log(this.unindentCode(code))
-                
-                codeModule.setCode(indentPythonFunctions(unindentCode(code)))
-                // console.log(code)
-                
-                // alert(getCode())
-            } catch (e) {
-                code = e.message;
-                // console.log(code)
-            }
-
-            // const generatorName = 'Lua';
-            // code = this.ScratchBlocks[generatorName].workspaceToCode(this.workspace);
-            
-            // codeModule.setCode(code)
-            // console.log(code)
-            
-            // // alert(getCode())
-            return code;
+            return generateWorkspaceCode();
         }
         return ''
         
@@ -837,7 +840,7 @@ export function createBlocksLogic(componentInstance) {
                 console.log(getDeletedCate())
                 dynamicBlocksXML = dynamicBlocksXML.filter(category => {
                     // console.log(category.id)
-                    return !getDeletedCate().includes(category.id); // 保留未删除的类别
+                    return aiBoardEditorCategories.includes(category.id) || !getDeletedCate().includes(category.id);
                 });
 
                 // 过滤掉需要隐藏的块类型
@@ -880,7 +883,8 @@ export function createBlocksLogic(componentInstance) {
                 targetCostumes[targetCostumes.length - 1].name,
                 stageCostumes[stageCostumes.length - 1].name,
                 targetSounds.length > 0 ? targetSounds[targetSounds.length - 1].name : '',
-                self.props.theme.getBlockColors()
+                self.props.theme.getBlockColors(),
+                self.props.uiEditorAvailable
             );
         } catch {
             return null;
@@ -899,6 +903,7 @@ export function createBlocksLogic(componentInstance) {
        arraysAreEqual,
        findSecondTopParent,
        workspaceToCode,
+       generateWorkspaceCode,
        removeCategoryFromToolbox,
        restoreCategoriesToToolbox,
        getToolboxXML,

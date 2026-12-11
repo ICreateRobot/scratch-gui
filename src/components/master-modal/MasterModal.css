@@ -11,38 +11,34 @@
   z-index: 2000;
 }
 
-@media (min-width: 768px) and (max-width: 1024px) {
-  .modalContent {
-    background: #fff;
-    border-radius: 10px;
-    padding: 20px;
-    width: 60%;
-    height: 80%;
-    max-width: 800px;
-    box-shadow: 0 4px 15px rgba(0,0,0,0.3);
-    position: relative;
-  }
+.modalContent {
+  /* 弹窗按固定宽高显示，设备数量增减时尺寸保持一致。
+     浏览器窗口放不下时才缩小弹窗，并保留四周各 16px 的留白。 */
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: 640px;
+  height: 560px;
+  max-width: calc(100% - 32px);
+  max-height: calc(100% - 32px);
+  padding: 16px;
+  background: #fff;
+  border-radius: 10px;
+  box-shadow: 0 4px 15px rgba(0,0,0,0.3);
+  position: relative;
 }
 
-
-@media (min-width: 1025px) {
-  .modalContent {
-    background: #fff;
-    border-radius: 10px;
-    padding: 20px;
-    width: 40%;
-    height: 70%;
-    max-width: 800px;
-    box-shadow: 0 4px 15px rgba(0,0,0,0.3);
-    position: relative;
-  }
+.modalContent hr {
+  align-self: stretch;
+  flex-shrink: 0;
+  margin: 0 0 8px;
 }
-
 
 .modalHeader {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-shrink: 0;
   margin-bottom: 10px;
 }
 
@@ -66,27 +62,44 @@
   color: #ff4c4c;
 }
 
-/* 表格布局 */
-table {
-  border-collapse: collapse;
-  width: 100%;
+.closeButton:disabled {
+  cursor: default;
 }
 
-td {
-  padding: 10px;
-  width: 33%;
+/* 固定三列，第四张卡片起自动换行。行从顶部开始排列，设备少时保留底部空白。
+   列表占用标题下方的剩余高度，内容超出时在列表内滚动，关闭按钮始终留在顶部。
+   边缘留白为悬停时上移的卡片及阴影预留空间。 */
+.deviceGrid {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-content: start;
+  gap: 14px;
+  min-height: 0;
+  margin: 0;
+  padding: 6px 6px 10px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+/* 只有窄视口才减少列数，为设备名和点击区域保留足够的宽度。 */
+@media (max-width: 520px) {
+  .deviceGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 360px) {
+  .deviceGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .cellContent {
-  display: flex;
-  flex-direction: column;  /* 垂直排列 p 和 img */
-  justify-content: flex-start;  /* 保证内容在顶部对齐 */
-  align-items: center;  /* 水平居中 */
-  height: 210px;  /* 固定高度 */
+  height: 210px;
   border-radius: 10px;
   border: 1px solid #ccc;
   text-align: center;
-  cursor: pointer;
   position: relative;
   transition: transform 0.2s, box-shadow 0.2s;
   overflow: hidden;
@@ -97,17 +110,45 @@ td {
   box-shadow: 0 4px 12px rgba(0,0,0,0.2);
 }
 
-.cellContent p {
+.deviceButton {
+  /* 选择按钮铺满卡片，仍保留原生按钮的键盘交互。取消按钮位于单独的遮罩上方。 */
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: #fff;
+  color: #000;
+  font: inherit;
+  cursor: pointer;
+}
+
+.deviceButton:disabled,
+.closeBtn:disabled {
+  cursor: default;
+}
+
+.deviceButton:focus-visible {
+  /* 内嵌焦点框可以避免被卡片圆角裁切。 */
+  outline: 2px solid #2c677b;
+  outline-offset: -3px;
+}
+
+.deviceName {
+  box-sizing: border-box;
   margin: 0;
   padding: 10px;
   background-color: #f0f0f0;
   font-weight: bold;
   border-top: 1px solid #ddd;
-  width: 100%;  /* 使文本宽度适应单元格 */
+  width: 100%;
+  overflow-wrap: break-word;
 }
 
 
-.cellContent img {
+.deviceButton img {
   max-width: 80%;
   max-height: 70%;
   object-fit: contain;
