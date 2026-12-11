@@ -35,7 +35,8 @@
 
 .editorToolbar1 {
     display: flex;
-    justify-content: space-between;
+    /* 移除左侧运行按钮后，编辑工具仍贴着画布右边缘。 */
+    justify-content: flex-end;
 }
 
 .editorToolbar1 img {
@@ -63,28 +64,6 @@
     /* padding: 4px; */
     border-radius: 6px;
     border: 1px dashed var(--ic-main-light);
-}
-
-.runBox .toolbarBtn1 {
-    /* width: 82px; */
-    height: 70px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: none;
-    border: none;
-    border-radius: 4px;
-    cursor: pointer;
-    padding: 0;
-    margin: 0;
-    transition: all 0.2s ease;
-    position: relative;
-    overflow: hidden;
-}
-
-.runButton1 {
-    width: 50px;
-    height: 46px;
 }
 
 .toolbarBtn {

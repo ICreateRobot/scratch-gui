@@ -18,7 +18,6 @@ import guideVerticalIcon from '../../assets/icons/guide-vertical.svg';
 import lockIcon from '../../assets/icons/lock.svg';
 import unlockIcon from '../../assets/icons/unlock.svg';
 import deleteGuideIcon from '../../assets/icons/delete-guide.svg';
-import runButton from '../../assets/icons/run.svg';
 
 import {FormattedMessage, injectIntl} from 'react-intl';
 
@@ -540,17 +539,6 @@ const Editor = ({intl}) => {
                 </div>
 
                 <div className={styles.editorToolbar1}>
-                    <div className={styles.runBox}>
-                        {/* AI Board 的设计稿运行协议接入前，保留原按钮位置并禁用设备操作。 */}
-                        <button
-                            type="button"
-                            className={styles.toolbarBtn1}
-                            disabled
-                        >
-                            <img src={runButton} alt="Run" className={styles.runButton1} />
-                        </button>
-                    </div>
-
                     <div className={styles.editorToolbar}>
                         <div className={styles.alignmentButtons}>
                             <button
