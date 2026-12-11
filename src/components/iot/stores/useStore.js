@@ -269,8 +269,9 @@ const useStore = create((set, get, store) => ({
         // 复制计数器再修改，保留初始化时的计数供退出下载模式时恢复。
         const counters = {...get().componentCounters};
 
-        // 如果当前已经没有这种组件了
-        if (sameTypeComponents.length === 0) {
+        // 有回调的组件在同一画布中继续编号。删除最后一个开关后再添加开关，
+        // 撤销删除时仍能恢复旧名称，不会与新开关生成同名的 Python 回调。
+        if (sameTypeComponents.length === 0 && !BLOCK_TYPE_MAP[type]) {
             counters[type] = 0;// 重置计数器
         }
 
@@ -340,8 +341,8 @@ const useStore = create((set, get, store) => ({
         }
     },
 
-    //删除组件
-    deleteComponent: (id) => {
+    // 从积木区删除时，Blockly 已移除了帽子块，只需删除画布组件并更新扩展菜单。
+    deleteComponent: (id, {fromCallbackBlock = false} = {}) => {
         set(state => ({
             components: state.components.filter(comp => comp.id !== id),
             selectedComponent: state.selectedComponent?.id === id
@@ -349,7 +350,17 @@ const useStore = create((set, get, store) => ({
                 : state.selectedComponent
         }));
 
-        get().notifyVM_DeleteUI(id);
+        get().notifyVM_DeleteUI(id, fromCallbackBlock);
+    },
+
+    // 撤销积木删除时恢复原组件及图层顺序。原帽子块和它连接的积木由 Blockly 恢复。
+    restoreCallbackComponent: (component, index) => {
+        set(state => {
+            const components = state.components.slice();
+            components.splice(index, 0, component);
+            return {components};
+        });
+        get().notifyVM_AddUI_loadProject(component);
     },
 
     selectComponent: (id) => {
@@ -365,9 +376,13 @@ const useStore = create((set, get, store) => ({
 
     // 清空所有组件
     clearComponents: () => {
-        set({ components: [], selectedComponent: { id: 'screen', type: 'screen', name: 'Screen' } });
-
-        set({ screenBackgroundColor: "#ffffff" });//初始化屏幕
+        // 清空和载入项目共用这个入口。旧画布的删除撤销与延时任务不能作用到新画布上。
+        set(state => ({
+            components: [],
+            selectedComponent: {id: 'screen', type: 'screen', name: 'Screen'},
+            screenBackgroundColor: '#ffffff',
+            canvasRevision: state.canvasRevision + 1
+        }));
 
         get().notifyVM_ClearUI();
     },
@@ -716,8 +731,9 @@ const useStore = create((set, get, store) => ({
         }, 50);
     },
     // 通知 VM 删除组件
-    notifyVM_DeleteUI: (id) => {
+    notifyVM_DeleteUI: (id, fromCallbackBlock) => {
         getIoTRuntime()?.emit('IoT_DELETE_COMPONENT', {id});
+        if (fromCallbackBlock) return;
         const {canvasRevision} = get();
         setTimeout(() => {
             if (get().canvasRevision !== canvasRevision) return;
@@ -861,7 +877,7 @@ const useStore = create((set, get, store) => ({
 }));
 
 
-const BLOCK_TYPE_MAP = {
+export const BLOCK_TYPE_MAP = {
     label: 'UIIoT_labelCallback',
     image: 'UIIoT_imageCallback',
     text: 'UIIoT_textCallback',

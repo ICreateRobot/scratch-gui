@@ -8,9 +8,15 @@ import { getIsRobot ,getDelete,setDelete,getCurrent, getDeletedCate,setDeletedCa
 import {injectExtensionBlockTheme, injectExtensionCategoryTheme} from '../../lib/themes/blockHelpers';
 import makeToolboxXML, {aiBoardEditorCategories} from '../../lib/make-toolbox-xml';
 import useUiEditorStore from '../../components/ui-editor/stores/useStore.js';
+import useIoTStore, {BLOCK_TYPE_MAP} from '../../components/iot/stores/useStore.js';
+
+// Blockly 延迟派发事件。为内部清理单独分组，以便监听器在事件到达时识别来源。
+const DEVICE_WORKSPACE_CLEAR_GROUP = 'icreate-device-workspace-clear:';
+
 // ================== 核心逻辑 ==================
 export function createBlocksLogic(componentInstance) {
     const self = componentInstance
+    let workspaceClearCount = 0;
 
     let downEnableCategories=['control','operators','variables','myBlocks','robot','bricks','Microbit']
     let isChangeMode=false
@@ -331,13 +337,13 @@ export function createBlocksLogic(componentInstance) {
                 event.data.id
             ]);
             self.onWorkspaceUpdate(self.dataXML)
-            self.workspace.clear()
+            clearWorkspaceForDeviceChange();
         }else{
             await restoreCategoriesToToolbox([
                 event.data.id
             ]);
             self.onWorkspaceUpdate(self.dataXML)
-            self.workspace.clear()
+            clearWorkspaceForDeviceChange();
         }
             
     })
@@ -354,7 +360,7 @@ export function createBlocksLogic(componentInstance) {
                 'brickstwomotor'
             ]);
             self.onWorkspaceUpdate(self.dataXML)
-            self.workspace.clear()
+            clearWorkspaceForDeviceChange();
         }else if(event.data=='2'){
             console.log(getDeletedCate())
             if(self.mode){
@@ -380,7 +386,7 @@ export function createBlocksLogic(componentInstance) {
                         'robotextend'
                 ]);
                 self.onWorkspaceUpdate(self.dataXML)
-                self.workspace.clear()
+                clearWorkspaceForDeviceChange();
             }else{
                 console.log('33333333333333333')
                 await restoreCategoriesToToolbox([
@@ -401,7 +407,7 @@ export function createBlocksLogic(componentInstance) {
                         'robotextend'
                 ]);
                 self.onWorkspaceUpdate(self.dataXML)
-                self.workspace.clear()
+                clearWorkspaceForDeviceChange();
             }
             
         }else if(event.data=='3'){
@@ -411,7 +417,7 @@ export function createBlocksLogic(componentInstance) {
 
             ]);
             self.onWorkspaceUpdate(self.dataXML)
-            self.workspace.clear()
+            clearWorkspaceForDeviceChange();
             
         }
 
@@ -469,7 +475,7 @@ export function createBlocksLogic(componentInstance) {
                 'brickstwomotor'
             ]);
             self.onWorkspaceUpdate(self.dataXML)
-            self.workspace.clear()
+            clearWorkspaceForDeviceChange();
         }else if(self.preClose[1] && !close[1]){
 
 
@@ -497,7 +503,7 @@ export function createBlocksLogic(componentInstance) {
             ]);
             console.log(getDeletedCate())
             self.onWorkspaceUpdate(self.dataXML)
-            self.workspace.clear()
+            clearWorkspaceForDeviceChange();
         }else if(self.preClose[2] && !close[2]){
 
 
@@ -507,7 +513,7 @@ export function createBlocksLogic(componentInstance) {
                 
             ]);
             self.onWorkspaceUpdate(self.dataXML)
-            self.workspace.clear()
+            clearWorkspaceForDeviceChange();
         }
         self.preClose[0]=close[0]
         self.preClose[1]=close[1]
@@ -643,12 +649,63 @@ export function createBlocksLogic(componentInstance) {
         }
     }
 
+    function clearWorkspaceForDeviceChange () {
+        if (!self.props.uiEditorAvailable) {
+            self.workspace.clear();
+            return;
+        }
+        const {Events} = self.ScratchBlocks;
+        const previousGroup = Events.getGroup();
+        // 保留普通操作的撤销记录。这里仅标注本次清理产生的事件，供 IoT 同步逻辑跳过。
+        Events.setGroup(`${DEVICE_WORKSPACE_CLEAR_GROUP}${self.workspace.id}:${++workspaceClearCount}`);
+        try {
+            self.workspace.clear();
+        } finally {
+            Events.setGroup(previousGroup);
+        }
+    }
+
+    function removeIoTComponentForDeletedBlock (event) {
+        if (!event.recordUndo || !event.blockId?.startsWith('iot_') ||
+            event.group?.startsWith(DEVICE_WORKSPACE_CLEAR_GROUP)) return;
+        // 工作区重载、主题和语言刷新可能在同一批事件里重新创建同 ID 的积木。
+        if (self.workspace.getBlockById(event.blockId)) return;
+
+        const {components, canvasRevision, deleteComponent} = useIoTStore.getState();
+        const componentId = event.blockId.slice('iot_'.length);
+        const index = components.findIndex(component => component.id === componentId);
+        const component = components[index];
+        // 帽子块的稳定 ID 对应画布组件。即使积木被改名或复制，也只按 ID 和原积木类型匹配。
+        if (!component || BLOCK_TYPE_MAP[component.type] !== event.oldXml?.getAttribute('type')) return;
+        deleteComponent(componentId, {fromCallbackBlock: true});
+
+        // 把组件变化加到同一个 Blockly 删除事件上。执行原事件来恢复或删除积木及其子积木，
+        // 再同步画布和扩展菜单。回放产生的事件没有 recordUndo，上面的检查会跳过它们。
+        const runBlockDelete = event.run;
+        event.run = function (forward) {
+            const editor = useIoTStore.getState();
+            // 退出下载模式或替换画布后，旧事件也不能恢复已经失去组件的帽子块。
+            if (!self.props.uiEditorAvailable || editor.canvasRevision !== canvasRevision) return;
+            runBlockDelete.call(this, forward);
+            const hasBlock = Boolean(self.workspace.getBlockById(event.blockId));
+            const hasComponent = editor.components.some(item => item.id === componentId);
+            if (forward && !hasBlock && hasComponent) {
+                editor.deleteComponent(componentId, {fromCallbackBlock: true});
+            } else if (!forward && hasBlock && !hasComponent) {
+                editor.restoreCallbackComponent(component, index);
+            }
+        };
+    }
+
     function workspaceToCode (event) {
         // console.log('--------------------')
         console.log(event.type)
         // console.log(this.workspace.blockDB_)
         // 右键删除、粘贴和撤销也会修改 AI Board 程序，且可能没有拖拽结束事件。
         const aiBoardEdit = self.props.uiEditorAvailable && ['create', 'delete', 'move'].includes(event.type);
+        if (aiBoardEdit && event.type === 'delete') {
+            removeIoTComponentForDeletedBlock(event);
+        }
         if(event.type=='endDrag' || event.type=='change' || aiBoardEdit){
             //绿旗能不能执行
             setBlock(false)
